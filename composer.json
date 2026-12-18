@@ -38,6 +38,11 @@
     "minimum-stability": "dev",
     "prefer-stable": true,
     "replace": {
-        "netgen/layouts-ibexa-tags-query": "*"
+        "netgen/layouts-ibexa-tags-query": "self.version"
+    },
+    "extra": {
+        "branch-alias": {
+            "dev-ibexa6": "3.0.x-dev"
+        }
     }
 }
