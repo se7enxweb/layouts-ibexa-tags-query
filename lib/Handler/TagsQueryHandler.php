@@ -8,12 +8,11 @@ use Ibexa\Contracts\Core\Persistence\Content\ObjectState\Handler as ObjectStateH
 use Ibexa\Contracts\Core\Repository\LocationService;
 use Ibexa\Contracts\Core\Repository\SearchService;
 use Ibexa\Contracts\Core\Repository\Values\Content\Content;
-use Ibexa\Contracts\Core\Repository\Values\Content\Field;
 use Ibexa\Contracts\Core\Repository\Values\Content\Location;
 use Ibexa\Contracts\Core\Repository\Values\Content\LocationQuery;
 use Ibexa\Contracts\Core\Repository\Values\Content\Query\Criterion;
+use Ibexa\Contracts\Core\Repository\Values\Content\Query\CriterionInterface;
 use Ibexa\Contracts\Core\Repository\Values\Content\Search\SearchHit;
-use Ibexa\Contracts\Core\Repository\Values\ValueObject;
 use Netgen\Layouts\API\Values\Collection\Query;
 use Netgen\Layouts\Collection\QueryType\QueryTypeHandlerInterface;
 use Netgen\Layouts\Ibexa\Collection\QueryType\Handler\Traits;
@@ -35,6 +34,7 @@ use function array_values;
 use function count;
 use function explode;
 use function is_int;
+use function is_string;
 use function max;
 
 /**
@@ -57,9 +57,9 @@ final class TagsQueryHandler implements QueryTypeHandlerInterface
         private SearchService $searchService,
         private RequestStack $requestStack,
     ) {
-        $this->setLocationService($locationService);
-        $this->setObjectStateHandler($objectStateHandler);
-        $this->setContentProvider($contentProvider);
+        $this->locationService = $locationService;
+        $this->objectStateHandler = $objectStateHandler;
+        $this->contentProvider = $contentProvider;
     }
 
     public function buildParameters(ParameterBuilderInterface $builder): void
@@ -155,7 +155,7 @@ final class TagsQueryHandler implements QueryTypeHandlerInterface
         $searchResult = $this->searchService->findLocations($locationQuery);
 
         return array_map(
-            static fn (SearchHit $searchHit): ValueObject => $searchHit->valueObject,
+            static fn (SearchHit $searchHit): Location => $searchHit->valueObject,
             $searchResult->searchHits,
         );
     }
@@ -184,8 +184,8 @@ final class TagsQueryHandler implements QueryTypeHandlerInterface
 
     public function isContextual(Query $query): bool
     {
-        return $query->getParameter('use_current_location')->getValue() === true
-            || $query->getParameter('use_tags_from_current_content')->getValue() === true;
+        return $query->getParameter('use_current_location')->value === true
+            || $query->getParameter('use_tags_from_current_content')->value === true;
     }
 
     /**
@@ -217,24 +217,26 @@ final class TagsQueryHandler implements QueryTypeHandlerInterface
     {
         $tags = [];
 
-        if (!$query->getParameter('filter_by_tags')->isEmpty()) {
-            $tags[] = array_values($query->getParameter('filter_by_tags')->getValue());
+        if (!$query->getParameter('filter_by_tags')->isEmpty) {
+            $tags[] = array_values($query->getParameter('filter_by_tags')->value);
         }
 
-        if ($query->getParameter('use_tags_from_current_content')->getValue() === true) {
+        if ($query->getParameter('use_tags_from_current_content')->value === true) {
             $tags[] = $this->getTagsFromContent($query);
         }
 
         $request = $this->requestStack->getCurrentRequest();
-        if ($request instanceof Request && $query->getParameter('use_tags_from_query_string')->getValue() === true) {
+        if ($request instanceof Request && $query->getParameter('use_tags_from_query_string')->value === true) {
             $queryStringParam = $query->getParameter('query_string_param_name');
 
-            if (!$queryStringParam->isEmpty() && $request->query->has($queryStringParam->getValue())) {
-                $tags[] = $request->query->all($queryStringParam->getValue());
+            if (!$queryStringParam->isEmpty && is_string($queryStringParam->value)) {
+                if ($request->query->has($queryStringParam->value)) {
+                    $tags[] = $request->query->all($queryStringParam->value);
+                }
             }
         }
 
-        return array_map('intval', array_unique(array_merge(...$tags)));
+        return array_map(intval(...), array_values(array_unique(array_merge(...$tags))));
     }
 
     /**
@@ -250,7 +252,7 @@ final class TagsQueryHandler implements QueryTypeHandlerInterface
             new Criterion\Subtree($parentLocation->pathString),
             new Criterion\Visibility(Criterion\Visibility::VISIBLE),
             $this->getQueryTypeFilterCriteria($query, $parentLocation),
-            $query->getParameter('tags_filter_logic')->getValue() === 'any' ?
+            $query->getParameter('tags_filter_logic')->value === 'any' ?
                 new Criterion\LogicalOr($tagsCriteria) :
                 new Criterion\LogicalAnd($tagsCriteria),
             $this->getMainLocationFilterCriteria($query),
@@ -265,7 +267,7 @@ final class TagsQueryHandler implements QueryTypeHandlerInterface
 
         $criteria = array_filter(
             $criteria,
-            static fn (?Criterion $criterion): bool => $criterion instanceof Criterion,
+            static fn (?CriterionInterface $criterion): bool => $criterion instanceof CriterionInterface,
         );
 
         $locationQuery = new LocationQuery();
@@ -276,20 +278,19 @@ final class TagsQueryHandler implements QueryTypeHandlerInterface
     }
 
     /**
-     * @return string[]
+     * @return iterable<string>
      */
-    private function getValidFieldIdentifiers(Query $query, Content $content): array
+    private function getValidFieldIdentifiers(Query $query, Content $content): iterable
     {
         $parameter = $query->getParameter('field_definition_identifier');
 
-        if ($parameter->isEmpty()) {
-            return array_map(
-                static fn (Field $field): string => $field->fieldDefIdentifier,
-                $content->fields,
-            );
+        if (!$parameter->isEmpty) {
+            return array_map(mb_trim(...), explode(',', $parameter->value));
         }
 
-        return array_map('trim', explode(',', $parameter->getValue()));
+        foreach ($content->getFields() as $field) {
+            yield $field->fieldDefIdentifier;
+        }
     }
 
     /**
@@ -303,7 +304,8 @@ final class TagsQueryHandler implements QueryTypeHandlerInterface
             return [];
         }
 
-        $fieldIdentifiers = $this->getValidFieldIdentifiers($query, $content);
+        /** @var string[] $fieldIdentifiers */
+        $fieldIdentifiers = [...$this->getValidFieldIdentifiers($query, $content)];
 
         $tags = [];
 
