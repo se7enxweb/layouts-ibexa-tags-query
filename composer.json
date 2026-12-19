@@ -15,6 +15,7 @@
         "netgen/tagsbundle": "^6.0"
     },
     "require-dev": {
+        "se7enxweb/rest": "^5.0.11",
         "netgen/layouts-coding-standard": "^3.0",
         "phpstan/phpstan": "^2.1",
         "phpstan/extension-installer": "^1.4",
